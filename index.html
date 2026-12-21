@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>QodeX Trader en direct</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0a0d18);--ink:light-dark(#0b0b0f,#e8ebf5);--mut:light-dark(#5a6070,#9aa3b8);--zone:light-dark(#eef2ff,#141a2e);--line:light-dark(#d6dcf0,#252d48);--cob:#1240e0;--up:light-dark(#0a7a3d,#3fd48a);--dn:light-dark(#c0242b,#ff6b70);--warn:#d98a00}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,.big{font-family:"Space Grotesk",Inter,sans-serif}
+header{background:var(--cob);color:#fff;padding:18px 16px}
+header div,main{max-width:1240px;margin:0 auto}
+h1{margin:0;font-size:clamp(26px,4vw,40px);line-height:1.05;font-weight:600}
+header p{margin:6px 0 0;opacity:.85;font-size:14px}
+main{padding:16px}
+.st{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0 0 16px;padding:10px 14px;border-radius:6px;background:var(--zone);font-size:15px}
+.dot{width:12px;height:12px;border-radius:50%;background:var(--mut);flex:none}
+.ok .dot{background:var(--up)}.old .dot{background:var(--warn)}.dead .dot{background:var(--dn)}
+.dead{outline:2px solid var(--dn)}
+.kpi{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr));gap:12px;margin-bottom:24px}
+.kpi div{background:var(--zone);border-radius:6px;padding:14px}
+.kpi span{display:block;color:var(--mut);font-size:13px}
+.big{font-size:clamp(28px,5vw,44px);font-weight:600;line-height:1.1}
+.pos{color:var(--up)}.neg{color:var(--dn)}
+h2{font-size:22px;margin:28px 0 8px;font-weight:600}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:14px;font-variant-numeric:tabular-nums}
+th,td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+th{color:var(--mut);font-weight:500}
+th:first-child,td:first-child{text-align:left}
+.empty{color:var(--mut);font-size:15px}
+svg{display:block;width:100%;height:260px;background:var(--zone);border-radius:6px}
+svg text{fill:var(--mut);font:12px Inter,sans-serif}
+details{margin-top:24px}summary{cursor:pointer;font-weight:600;padding:8px 0}
+footer{max-width:1240px;margin:32px auto;padding:0 16px;color:var(--mut);font-size:13px}
+</style>
+</head>
+<body>
+<header><div><h1>QodeX Trader · M2K en direct</h1><p>Robot Key M2K sur ATAS, compte de démonstration · lecture seule · heures de Chicago</p></div></header>
+<main>
+<div class="st" id="st"><span class="dot"></span><span id="sttxt">Chargement…</span></div>
+<div class="kpi">
+  <div><span id="kday">PnL net de la séance</span><b class="big" id="knet">–</b></div>
+  <div><span>PnL brut de la séance</span><b class="big" id="kbrut">–</b></div>
+  <div><span>Trades (contrats) · gagnants / perdants</span><b class="big" id="ktr">–</b></div>
+  <div><span>Position actuelle</span><b class="big" id="kpos">–</b></div>
+</div>
+<h2>Ordres en attente</h2><div id="pend"></div>
+<h2>Trades de la séance</h2><div id="trades"></div>
+<h2 id="hcurve">Courbe depuis le début du test</h2><svg id="curve" role="img" aria-label="PnL net cumulé par séance"></svg><div id="days" style="margin-top:12px"></div>
+<details><summary>Journal des ordres de la séance (30 derniers)</summary><div id="journal"></div></details>
+</main>
+<footer id="foot">Net = brut − frais par contrat et par côté. Les données sont publiées depuis le PC qui fait tourner ATAS ; si l'heure de mise à jour vieillit, la page est figée (PC, ATAS ou publication arrêtés).</footer>
+<script>
+{
+// Configuration : Gist secret où le PC publie qodex-live.json
+const GIST_USER = "Raluman";
+const GIST_ID = "7fd0194ecc433332da3d05ad6cdc3e07";
+const FILE = "qodex-live.json";
+const REFRESH_MS = 60000;
+
+const $ = id => document.getElementById(id);
+const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const arr = v => v == null ? [] : Array.isArray(v) ? v : [v];
+const money = v => (v > 0 ? "+" : v < 0 ? "−" : "") + Math.abs(v).toLocaleString("fr-CH", {minimumFractionDigits: 2, maximumFractionDigits: 2}) + " $";
+const cls = v => v > 0 ? "pos" : v < 0 ? "neg" : "";
+const num = v => Number(v).toLocaleString("fr-CH", {maximumFractionDigits: 2});
+const frDate = d => { const [y, m, j] = String(d).split("-"); return j && `${j}.${m}.${y}`; };
+let last = null;
+
+async function load() {
+  const t = Date.now();
+  const urls = GIST_ID ? [
+    GIST_USER && `https://gist.githubusercontent.com/${GIST_USER}/${GIST_ID}/raw/${FILE}?t=${t}`,
+    `https://api.github.com/gists/${GIST_ID}`
+  ].filter(Boolean) : [`${FILE}?t=${t}`];
+  for (const u of urls) {
+    try {
+      const r = await fetch(u, {cache: "no-store"});
+      if (!r.ok) continue;
+      if (u.includes("api.github.com")) { const g = await r.json(); return JSON.parse(g.files[FILE].content); }
+      return await r.json();
+    } catch (e) {}
+  }
+  throw new Error("données injoignables");
+}
+
+function table(cols, rows) {
+  if (!rows.length) return "";
+  return `<div class="scroll"><table><thead><tr>${cols.map(c => `<th>${esc(c[0])}</th>`).join("")}</tr></thead><tbody>${
+    rows.map(r => `<tr>${cols.map(c => { const v = c[1](r); return `<td class="${c[2] ? cls(c[2](r)) : ""}">${esc(v)}</td>`; }).join("")}</tr>`).join("")
+  }</tbody></table></div>`;
+}
+
+function status(d) {
+  const st = $("st");
+  if (!d) { st.className = "st dead"; $("sttxt").textContent = "Données injoignables pour l'instant, nouvel essai dans une minute."; return; }
+  const age = (Date.now() - Date.parse(d.genere_utc)) / 60000;
+  const now = new Date();
+  const ch = new Intl.DateTimeFormat("en-US", {timeZone: "America/Chicago", weekday: "short", hour: "numeric", minute: "numeric", hourCycle: "h23"}).formatToParts(now);
+  const p = k => ch.find(x => x.type === k)?.value;
+  const m = +p("hour") * 60 + +p("minute");
+  const inSes = !["Sat", "Sun"].includes(p("weekday")) && m >= 8 * 60 && m <= 16 * 60 + 15;
+  const limit = inSes ? 5 : 30;
+  const ago = age < 1 ? "il y a moins d'une minute" : age < 120 ? `il y a ${Math.round(age)} min` : `il y a ${Math.round(age / 60)} h`;
+  st.className = "st " + (age <= limit ? "ok" : age <= limit * 3 ? "old" : "dead");
+  $("sttxt").textContent = `Dernière mise à jour : ${d.genere_chicago.slice(11, 16)} Chicago (${ago})` +
+    (age > limit ? " · page probablement figée : PC, ATAS ou publication arrêtés" : "") +
+    (d.dernier_evenement_chicago ? ` · dernier ordre du robot : ${frDate(d.dernier_evenement_chicago.slice(0, 10))} ${d.dernier_evenement_chicago.slice(11, 16)}` : "") +
+    (d.journal_trouve === false ? " · journal du robot introuvable sur le PC" : "");
+}
+
+function render(d) {
+  const s = d.seance || {};
+  const today = s.jour === d.genere_chicago.slice(0, 10);
+  $("kday").textContent = today ? "PnL net de la séance du jour" : `PnL net de la dernière séance (${frDate(s.jour)})`;
+  $("knet").textContent = money(s.net || 0); $("knet").className = "big " + cls(s.net);
+  $("kbrut").textContent = money(s.brut || 0); $("kbrut").className = "big " + cls(s.brut);
+  $("ktr").textContent = `${s.trades || 0} · ${s.gagnants || 0} / ${s.perdants || 0}`;
+  const p = d.position || {};
+  $("kpos").textContent = !p.contrats ? "à plat" : `${p.contrats > 0 ? "long" : "short"} ${Math.abs(p.contrats)} @ ${num(p.prix_moyen)}`;
+
+  const pend = arr(d.ordres_en_attente);
+  $("pend").innerHTML = pend.length ? table([["Heure", r => r.heure], ["Sens", r => r.sens], ["Qté", r => r.quantite], ["Type", r => r.type], ["Prix", r => r.prix ? num(r.prix) : "marché"], ["Signal", r => r.signal]], pend)
+    : `<p class="empty">Aucun ordre en attente.</p>`;
+
+  const tr = arr(d.trades);
+  $("trades").innerHTML = tr.length ? table([
+    ["Entrée", r => r.entree], ["Sens", r => r.sens], ["Ctr", r => r.contrats], ["Prix entrée", r => num(r.prix_entree)], ["Signal", r => r.signal_entree],
+    ["Sortie", r => r.sortie], ["Prix sortie", r => num(r.prix_sortie)], ["Signal", r => r.signal_sortie],
+    ["Brut", r => money(r.brut), r => r.brut], ["Net", r => money(r.net), r => r.net]], tr.slice().reverse())
+    : `<p class="empty">Aucun trade clôturé sur cette séance.</p>`;
+
+  const days = arr(d.jours);
+  $("hcurve").textContent = `Courbe depuis le ${frDate(d.debut)} (net cumulé par séance)`;
+  let cum = 0, cb = 0;
+  const rows = days.map(x => ({...x, cum: (cum += x.net), cumb: (cb += x.brut)}));
+  $("days").innerHTML = rows.length ? table([["Séance", r => frDate(r.jour)], ["Trades", r => r.trades], ["Brut", r => money(r.brut), r => r.brut], ["Net", r => money(r.net), r => r.net], ["Net cumulé", r => money(r.cum), r => r.cum]], rows.slice().reverse())
+    : `<p class="empty">Le test démarre le ${esc(frDate(d.debut))} : la courbe se remplira séance après séance.</p>`;
+  last = rows; draw();
+
+  const j = arr(d.journal);
+  $("journal").innerHTML = j.length ? table([["Heure", r => r.heure], ["Événement", r => r.evenement], ["Sens", r => r.sens], ["Qté", r => r.quantite], ["Type", r => r.type], ["Prix", r => r.prix ? num(r.prix) : ""], ["Signal", r => r.signal]], j.slice().reverse()) : `<p class="empty">Aucun ordre.</p>`;
+  $("foot").textContent = `Instrument ${d.instrument || "M2K"} · ${d.valeur_point} $ par point · net = brut − ${String(d.frais_par_cote).replace(".", ",")} $ par contrat et par côté. Les données sont publiées depuis le PC qui fait tourner ATAS ; si l'heure de mise à jour vieillit, la page est figée.`;
+}
+
+function draw() {
+  const svg = $("curve"), W = svg.clientWidth || 600, H = 260, P = 36;
+  const r = last || [];
+  if (!r.length) { svg.innerHTML = `<text x="${W / 2}" y="${H / 2}" text-anchor="middle">Pas encore de séance depuis le début du test</text>`; return; }
+  const ys = [0, ...r.map(x => x.cum)], lo = Math.min(...ys), hi = Math.max(...ys), span = (hi - lo) || 1;
+  const X = i => P + (W - 2 * P) * (r.length === 1 ? 1 : i / r.length), Y = v => H - P - (H - 2 * P) * (v - lo) / span;
+  const pts = [[X(0), Y(0)], ...r.map((x, i) => [X(i + 1), Y(x.cum)])];
+  const bw = Math.min(24, Math.max(2, (W - 2 * P) / (r.length + 1) * 0.5));
+  svg.innerHTML = `<line x1="${P}" x2="${W - P}" y1="${Y(0)}" y2="${Y(0)}" stroke="currentColor" stroke-opacity=".3"/>` +
+    r.map((x, i) => `<rect x="${X(i + 1) - bw / 2}" width="${bw}" y="${Math.min(Y(0), Y(x.net))}" height="${Math.abs(Y(0) - Y(x.net))}" fill="${x.net >= 0 ? "var(--up)" : "var(--dn)"}" opacity=".35"><title>${esc(frDate(x.jour))} : ${esc(money(x.net))}</title></rect>`).join("") +
+    `<polyline fill="none" stroke="var(--cob)" stroke-width="2.5" points="${pts.map(p => p.join(",")).join(" ")}"/>` +
+    `<text x="${W - P}" y="${Y(r.at(-1).cum) - 8}" text-anchor="end">${esc(money(r.at(-1).cum))}</text>` +
+    `<text x="${P}" y="${H - 10}">${esc(frDate(r[0].jour))}</text><text x="${W - P}" y="${H - 10}" text-anchor="end">${esc(frDate(r.at(-1).jour))}</text>`;
+}
+new ResizeObserver(draw).observe($("curve"));
+
+let data = null;
+async function tick() {
+  try { data = await load(); render(data); } catch (e) { if (!data) status(null); }
+  status(data);
+}
+tick(); setInterval(tick, REFRESH_MS); setInterval(() => data && status(data), 15000);
+}
+</script>
+</body>
+</html>
