@@ -192,7 +192,7 @@ function drawChart(svg, bars, trs) {
   let lo = Math.min(...bars.map(b => b.l)), hi = Math.max(...bars.map(b => b.h));
   for (const t of trs) { lo = Math.min(lo, t.prix_entree, t.prix_sortie); hi = Math.max(hi, t.prix_entree, t.prix_sortie); }
   const pad = (hi - lo) * 0.04 || 1; lo -= pad; hi += pad;
-  const step = (W - PL - PR) / n, bw = Math.max(2, step * 0.65);
+  const step = (W - PL - PR) / Math.max(n, 89), bw = Math.max(2, step * 0.65);
   const X = i => PL + step * (i + 0.5), Y = v => PT + (H - PT - PB) * (hi - v) / (hi - lo);
   // indice de la bougie qui contient une heure d'exécution (bougie = ]clôture-5 min, clôture])
   const idx = s => { const m = toMin(s); let i = ends.findIndex(e => m <= e + 1e-9 && m > e - 5); if (i < 0) i = m < ends[0] ? 0 : n - 1; return i; };
@@ -200,7 +200,7 @@ function drawChart(svg, bars, trs) {
   const ticks = 6, stepP = (hi - lo) / ticks;
   for (let k = 0; k <= ticks; k++) { const v = lo + k * stepP; g += `<line x1="${PL}" x2="${W - PR}" y1="${Y(v)}" y2="${Y(v)}" stroke="currentColor" stroke-opacity=".08"/><text x="${W - PR + 4}" y="${Y(v) + 4}">${esc(num(Math.round(v * 10) / 10))}</text>`; }
   bars.forEach((b, i) => {
-    if (b.t.endsWith(":00") && (+b.t.slice(0, 2)) % 1 === 0) g += `<text x="${X(i)}" y="${H - 8}" text-anchor="middle">${esc(b.t)}</text>`;
+    if (Math.round(toMin(b.t)) % 60 === 0) g += `<text x="${X(i)}" y="${H - 8}" text-anchor="middle">${esc(String(b.t).slice(0, 5))}</text>`;
     const c = colOf(b), y1 = Y(Math.max(b.o, b.c)), y2 = Y(Math.min(b.o, b.c));
     g += `<line x1="${X(i)}" x2="${X(i)}" y1="${Y(b.h)}" y2="${Y(b.l)}" stroke="${c}" stroke-width="1"/>` +
       `<rect x="${X(i) - bw / 2}" y="${y1}" width="${bw}" height="${Math.max(1, y2 - y1)}" fill="${c}" stroke="${c === COL.NAd ? "#666" : c}" stroke-width=".5"><title>${esc(b.t)} · O ${esc(b.o)} H ${esc(b.h)} L ${esc(b.l)} C ${esc(b.c)} · ${esc(b.k)}</title></rect>`;
